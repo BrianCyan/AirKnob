@@ -10,12 +10,16 @@ Play the same song in the living room and the studio. Turn down just the studio 
 
 macOS 14 or later · Apple silicon and Intel · Free and open source · [MIT](LICENSE)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Documentation/Menu-en-dark.png">
-  <img src="Documentation/Menu-en.png" width="350" alt="Apple Music playing through Living Room at 46% and Studio at 32%, with a separate volume slider for each speaker">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(max-width: 560px) and (prefers-color-scheme: dark)" srcset="Documentation/Scenes/Menu-en-dark-narrow.webp">
+    <source media="(max-width: 560px)" srcset="Documentation/Scenes/Menu-en-narrow.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="Documentation/Scenes/Menu-en-dark.webp">
+    <img src="Documentation/Scenes/Menu-en.webp" width="624" alt="AirKnob opens under the dial in the Mac menu bar. Living Room is playing at 46% and Studio at 32%.">
+  </picture>
+</p>
 
-*The screenshots use a fictional track and example devices.*
+<p align="center"><em>The desktop scenes use a fictional track and example speakers.</em></p>
 
 ## First run
 
@@ -40,10 +44,14 @@ Apple Music is the only supported player. Music handles streaming. AirKnob has n
 
 ## Optional controls
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Documentation/Settings-en-dark.png">
-  <img src="Documentation/Settings-en.png" width="508" alt="AirKnob settings showing the optional HID knob, speaker shortcuts and volume step">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(max-width: 560px) and (prefers-color-scheme: dark)" srcset="Documentation/Scenes/Settings-en-dark-narrow.webp">
+    <source media="(max-width: 560px)" srcset="Documentation/Scenes/Settings-en-narrow.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="Documentation/Scenes/Settings-en-dark.webp">
+    <img src="Documentation/Scenes/Settings-en.webp" width="624" alt="AirKnob Settings with an ANTICATER MINI connected, speaker shortcuts on and the volume step set to 3%.">
+  </picture>
+</p>
 
 AirKnob started with a simple idea. I wanted a physical knob that could turn down my music without turning down everything else on my Mac.
 
@@ -59,10 +67,14 @@ The **ANTICATER MINI** on Bluetooth Low Energy is the only hardware profile test
 
 ### Direct HID gestures
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Documentation/Volume-en-dark.png">
-  <img src="Documentation/Volume-en.png" width="266" alt="Music volume and two selected speakers, with the second speaker highlighted">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(max-width: 560px) and (prefers-color-scheme: dark)" srcset="Documentation/Scenes/Volume-en-dark-narrow.webp">
+    <source media="(max-width: 560px)" srcset="Documentation/Scenes/Volume-en-narrow.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="Documentation/Scenes/Volume-en-dark.webp">
+    <img src="Documentation/Scenes/Volume-en.webp" width="624" alt="The volume display appears below the menu bar. Holding ⌥2 while turning the knob adjusts Studio alone.">
+  </picture>
+</p>
 
 - **Turn** to change the Music volume. The floating display waits for the first output reading so the segmented master bar and connected speakers appear together. It stays visible for 1.8 seconds after the last turn and leaves keyboard focus in your current app. Open the panel for exact percentages. While the panel is open, changes appear there.
 - **Hold Option (⌥), then hold 1–9 and turn** to adjust one speaker. Release both keys to return to the master. The menu and floating display use the same numbers. Missing, unavailable or fixed-volume targets and multiple different numbers block the change. If an output moves during a burst, stop turning, check its new number, and try again. Music may recalculate its group level when you adjust a speaker.
