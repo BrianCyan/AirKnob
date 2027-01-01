@@ -43,6 +43,7 @@ struct VolumeHUD: View {
 
     var body: some View {
         let master = feedback.target == .master
+        let percentage = "\(feedback.level)%"
         let aligned = feedback.alignedLevel
         let expanded = !feedback.outputs.isEmpty || feedback.notice != nil
         VStack(alignment: .leading, spacing: 10) {
@@ -53,10 +54,14 @@ struct VolumeHUD: View {
                     .opacity(master ? 1 : 0.75)
                 VolumeMeter(level: feedback.level, segments: 16, emphasized: master && !feedback.muted)
                     .frame(height: 4)
+                Text(percentage)
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .frame(width: 36, alignment: .trailing)
+                    .opacity(master && !feedback.muted ? 1 : 0.75)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tr("Music volume", "音乐主音量"))
-            .accessibilityValue(feedback.muted ? tr("Muted", "已静音") : "\(feedback.level)%")
+            .accessibilityValue(feedback.muted ? tr("Muted", "已静音") : percentage)
             if !feedback.outputs.isEmpty {
                 VStack(spacing: compact ? 3 : 9) {
                     ForEach(Array(feedback.outputs.enumerated()), id: \.element.id) { index, output in

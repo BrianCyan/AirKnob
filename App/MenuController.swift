@@ -7,6 +7,7 @@ import Combine
     lazy var model = Model()
     private var item: NSStatusItem?
     private let panel = FloatingPanel(.menu)
+    private let initialOutputs = AirPlaySync()
     private lazy var hud = VolumeHUDController()
     private var observers: Set<AnyCancellable> = []
 
@@ -25,6 +26,19 @@ import Combine
             let image = reading.menuImage
             button?.image = image
             button?.setAccessibilityLabel(image.accessibilityDescription ?? "AirKnob")
+        }.store(in: &observers)
+        // One read when Music connects, without polling while the menu is closed.
+        model.$reading.map { $0.volume != nil }.removeDuplicates().sink { [weak self] connected in
+            guard let self else { return }
+            self.initialOutputs.cancel()
+            self.model.outputEdits.reset()
+            guard connected, !self.panel.isVisible,
+                  let pid = MusicCommand.runningMusic?.processIdentifier else { return }
+            self.initialOutputs.request(pid, volumeChanged: false) { [weak self] result in
+                guard let self, !self.panel.isVisible, case .success(let rows) = result,
+                      MusicCommand.runningMusic?.processIdentifier == pid else { return }
+                self.model.outputEdits.cache.remember(rows, pid: pid)
+            }
         }.store(in: &observers)
         model.$feedback.removeDuplicates().sink { [weak self] state in
             guard let self else { return }
@@ -64,6 +78,8 @@ import Combine
     func present() {
         guard let button = item?.button, !panel.isVisible else { return }
         hud.hide(immediately: true)
+        initialOutputs.cancel()
+        model.refresh()
         let content = KnobPanel(model: model, closePanel: { [weak self] in self?.dismiss() })
             .fixedSize(horizontal: true, vertical: true)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] size in

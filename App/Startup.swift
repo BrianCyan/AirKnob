@@ -18,7 +18,7 @@ enum LoginItem {
     static func commandLine() {
         let args = CommandLine.arguments.dropFirst()
         guard args.count == 1, let action = args.first else { return }
-        if action == "--permission-status" || action == "--check-airplay" {
+        if ["--permission-status", "--check-airplay", "--check-player"].contains(action) {
             let pid = MusicCommand.runningMusic?.processIdentifier
             let access = checkMusicAccess(pid)
             if action == "--permission-status" {
@@ -31,6 +31,15 @@ enum LoginItem {
             guard access == .allowed, let pid, MusicCommand.runningMusic?.processIdentifier == pid else {
                 print(tr("Open Music and connect it to AirKnob first.", "请先打开「音乐」并在 AirKnob 中连接。"))
                 exit(2)
+            }
+            if action == "--check-player" {
+                var player = NowPlaying()
+                player.refresh()
+                // Only indicate which controls are available, never the track or its state.
+                print("Track available: \(player.song != nil)")
+                print("Favorites available: \(player.favorite != nil)")
+                print("Shuffle available: \(player.shuffle != nil)")
+                exit(player.shuffle != nil || player.song != nil ? 0 : 1)
             }
             do {
                 let outputs = try AirPlay.snapshot(pid: pid)

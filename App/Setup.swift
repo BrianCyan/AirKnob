@@ -7,7 +7,12 @@ struct Setup: View {
     @State private var loginError: Int?
     @State private var confirmForget = false
     @State private var testing = false
-    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let release = info?["CFBundleShortVersionString"] as? String ?? ""
+        guard let build = info?["CFBundleVersion"] as? String else { return release }
+        return "\(release) (\(build))"
+    }
 
     private func changeLogin(_ enabled: Bool) {
         loginError = nil

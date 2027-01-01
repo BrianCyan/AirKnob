@@ -30,11 +30,17 @@ The app is **ad hoc signed and has no Apple notarization**. Download the DMG fro
 3. Start a song. Select the speakers you want under **AirPlay**, then use their individual sliders or the main Music slider. With no AirPlay speakers, you can still use the playback and Music volume controls.
 4. Click the gear at the lower left for Settings. Choose a language, enable **Show song and artist in menu bar**, or turn on **Open at login**.
 
+Click the **star** to add the current song to Favorites or remove it. The star fills when Music confirms the change. It stays dimmed if Music can’t identify the song or report its favorite status. **Shuffle** on the right toggles random playback in Music.
+
 A fresh installation starts in **Menu only**. You can use all of the above without a hardware device, global shortcuts, or Input Monitoring.
 
 ## Playing in multiple rooms
 
 AirKnob uses the outputs reported by the Mac’s Music app. Select a speaker to add it, or select another available output before removing the last one. Adjustable outputs have their own sliders. Fixed-volume and unavailable devices are labelled. If an output is missing, check the AirPlay menu in Music first, then refresh AirKnob. For a read-only count, run `/Applications/AirKnob.app/Contents/MacOS/AirKnob --check-airplay` after connecting. The check reports no device names or identifiers.
+
+Rows stay in place while you choose speakers. A small spinner replaces the checkmark until Music confirms the change. You can select other speakers while you wait. If a warning appears in place of Refresh, hover over it for details or click to retry the read.
+
+Next time you open the panel, connected outputs appear first, followed by available speakers from the last group you used together. This only changes the order. It never reconnects a speaker. AirKnob keeps a local fingerprint of each member of that one group. Renamed devices or devices with new Music IDs are remembered again when you group them.
 
 **Match volumes** works with at least two selected, available outputs that have adjustable levels. It uses the highest current speaker percentage, capped at the Music volume. **This can raise quieter speakers.** The operation runs once and reports the levels Music returns. A receiver can round the value or reject a change. Matching percentages does not equalize perceived loudness or change playback timing.
 
@@ -76,7 +82,7 @@ The **ANTICATER MINI** on Bluetooth Low Energy is the only hardware profile test
   </picture>
 </p>
 
-- **Turn** to change the Music volume. The floating display waits for the first output reading so the segmented master bar and connected speakers appear together. It stays visible for 1.8 seconds after the last turn and leaves keyboard focus in your current app. Open the panel for exact percentages. While the panel is open, changes appear there.
+- **Turn** to change the Music volume. The floating display shows the master volume as a segmented bar with a percentage. Connected speakers appear at the same time, each with a thin bar. Open the menu bar panel for individual speaker percentages. While the panel is open, changes appear there. The floating display leaves keyboard focus in your current app and disappears 1.8 seconds after the last turn.
 - **Hold Option (⌥), then hold 1–9 and turn** to adjust one speaker. Release both keys to return to the master. The menu and floating display use the same numbers. Missing, unavailable or fixed-volume targets and multiple different numbers block the change. If an output moves during a burst, stop turning, check its new number, and try again. Music may recalculate its group level when you adjust a speaker.
 - **Double-press** to open the menu bar panel without toggling playback. A single press waits 0.32 seconds for a possible second press. Disable double-press in settings for immediate single presses.
 

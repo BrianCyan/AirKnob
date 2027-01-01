@@ -3,6 +3,7 @@ import SwiftUI
 private struct LevelSlider: View {
     let title: String
     let level: Int
+    var valueWidth: CGFloat = 40
     var stops: Set<Int> = []
     var aligned = false
     var alignmentChanged: ((Int?) -> Void)?
@@ -29,7 +30,7 @@ private struct LevelSlider: View {
             Text("\(draft ?? level)%")
                 .monospacedDigit().foregroundStyle(Color.primary.opacity(highlighted ? 1 : 0.72))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: highlighted)
-                .frame(width: 40, alignment: .trailing)
+                .frame(width: valueWidth, alignment: .trailing)
         }
         // Keyboard and accessibility adjustments can arrive outside a drag.
         .onChange(of: draft) { _, value in
@@ -63,19 +64,38 @@ private struct PanelAnchor: NSViewRepresentable {
 
 struct KnobPanel: View {
     @ObservedObject var model: Model
+    @ObservedObject private var edits: OutputEdits
+    private var outputCache: PanelOutputCache { edits.cache }
+    private let initialPID: pid_t?
     let closePanel: () -> Void
     @Environment(\.openSettings) private var openSettings
     @State private var anchor = NSView(frame: .zero)
     @State private var outputSync = AirPlaySync()
     @State private var playback = NowPlaying()
-    @State private var outputs: [MusicOutput] = []
+    @State private var playbackIssue: String?
+    @State private var outputs: [MusicOutput]
+    @State private var rowIDs: [Int]
     @State private var sourcePID: pid_t?
     @State private var matching: Task<Void, Never>?
     @State private var matched = false
     @State private var dragAlignment: (id: Int, level: Int)?
     @State private var issue: String?
     @State private var loading = true
+    @State private var showLoading = false
+    @State private var emptySince: ContinuousClock.Instant?
     private var music: MusicReading { model.reading }
+
+    init(model: Model, closePanel: @escaping () -> Void) {
+        self.model = model
+        edits = model.outputEdits
+        self.closePanel = closePanel
+        let pid = model.reading.volume == nil ? nil : MusicCommand.runningMusic?.processIdentifier
+        initialPID = pid
+        let cache = model.outputEdits.cache
+        let cached = cache.recent(pid: pid)
+        _outputs = State(initialValue: cached)
+        _rowIDs = State(initialValue: cache.rowIDs(cached))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -90,27 +110,35 @@ struct KnobPanel: View {
         .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10).frame(width: 350)
         .background(PanelAnchor(view: anchor).frame(width: 0, height: 0))
         .task(id: music.volume != nil) {
-            model.refresh()
             guard music.volume != nil else {
                 outputSync.cancel()
                 cancelMatch()
                 playback = NowPlaying()
+                playbackIssue = nil
                 outputs = []
+                rowIDs = []
                 issue = nil
                 sourcePID = nil
+                emptySince = nil
                 loading = true
                 return
             }
             await Task.yield()
+            guard !Task.isCancelled else { return }
+            if anchor.window?.isVisible == true { model.volumeSession.menuOrder = displayedOrder }
+            if !edits.busy { requestOutputs(); playback.refresh() }
             while !Task.isCancelled {
-                if anchor.window?.isVisible == true { refreshPanel() }
-                try? await Task.sleep(for: .seconds(3))
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if !edits.busy && anchor.window?.isVisible == true {
+                    requestOutputs()
+                    playback.refresh()
+                }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            guard let window = note.object as? NSWindow, window === anchor.window else { return }
-            model.refresh()
-            if music.volume != nil { refreshPanel(opening: true) }
+        .task(id: playbackIssue) {
+            guard playbackIssue != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            playbackIssue = nil
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)
             .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification))
@@ -123,6 +151,20 @@ struct KnobPanel: View {
             outputSync.cancel()
         }
         .onDisappear { outputSync.cancel(); cancelMatch() }
+        .onChange(of: edits.completed) { _, _ in
+            guard let completion = edits.last, anchor.window?.isVisible == true,
+                  music.volume != nil, MusicCommand.runningMusic?.processIdentifier == completion.edit.pid else { return }
+            switch completion.result {
+            case let .success(rows):
+                accept(rows, pid: completion.edit.pid)
+            case let .failure(error):
+                issue = (error as? AirPlay.Failure)?.message ?? tr("Couldn’t switch output. Try again.", "未能切换输出，请重试。")
+            }
+            if !edits.busy {
+                requestOutputs(volumeChanged: true)
+                model.refresh()
+            }
+        }
         .onChange(of: displayedOrder) { _, order in
             guard anchor.window?.isVisible == true else { return }
             model.volumeSession.menuOrder = order
@@ -138,48 +180,49 @@ struct KnobPanel: View {
             guard old != nil, new != nil, anchor.window?.isVisible == true else { return }
             requestOutputs(volumeChanged: true)
         }
-        .onChange(of: music.playing) { _, playing in
-            if !playing { playback = NowPlaying() }
-            else if anchor.window?.isVisible == true { playback.refresh() }
+        .onChange(of: music.playing) { _, _ in
+            if !edits.busy && music.volume != nil && anchor.window?.isVisible == true { playback.refresh() }
         }
         .onChange(of: music.nowPlaying) { _, _ in
-            if music.playing && anchor.window?.isVisible == true { playback.refresh() }
+            if !edits.busy && music.volume != nil && anchor.window?.isVisible == true { playback.refresh() }
         }
         .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.Music.playerInfo"))
             .debounce(for: .milliseconds(180), scheduler: RunLoop.main)) { _ in
-            guard anchor.window?.isVisible == true, music.volume != nil else { return }
+            guard !edits.busy, anchor.window?.isVisible == true, music.volume != nil else { return }
             model.read()
-            if music.playing { playback.refresh() }
+            playback.refresh()
         }
     }
 
     private var displayedOrder: OutputSelection? {
-        sourcePID.map { OutputSelection(pid: $0, outputs: outputs) }
-    }
-
-    private func refreshPanel(opening: Bool = false) {
-        requestOutputs()
-        if music.playing {
-            playback.refresh(minimumInterval: opening ? 0.25 : 12)
-        } else if playback.song != nil {
-            playback = NowPlaying()
-        }
+        guard !outputs.isEmpty || sourcePID != nil else { return nil }
+        // Even during the first refresh, validate a numbered turn against the
+        // rows the user can see. VolumeSession checks live IDs before it writes.
+        let pid = sourcePID ?? initialPID
+        return pid.map { OutputSelection(pid: $0, outputs: outputs) }
     }
 
     private func requestOutputs(volumeChanged: Bool = false) {
-        guard matching == nil, music.volume != nil, let pid = MusicCommand.runningMusic?.processIdentifier else { return }
+        guard matching == nil, !edits.busy, music.volume != nil, let pid = MusicCommand.runningMusic?.processIdentifier else { return }
         outputSync.request(pid, volumeChanged: volumeChanged) { result in
             guard anchor.window?.isVisible == true, music.volume != nil,
                   MusicCommand.runningMusic?.processIdentifier == pid else { return }
-            if loading { loading = false }
             switch result {
             case .success(let fresh):
-                if sourcePID != pid { sourcePID = pid }
-                if fresh != outputs { outputs = fresh; matched = false }
+                // Music can briefly return an empty list while renegotiating a
+                // group. Require a second, settled read before clearing rows.
+                if fresh.isEmpty, !outputs.isEmpty, sourcePID == pid || initialPID == pid {
+                    if emptySince == nil { emptySince = .now }
+                    guard let emptySince, emptySince.duration(to: .now) >= .milliseconds(500) else { return }
+                }
+                outputCache.remember(fresh, pid: pid)
+                accept(fresh, pid: pid)
                 if !volumeChanged && issue != nil { issue = nil }
             case .failure(let error):
-                // Preserve the last good levels when Music briefly stops responding.
-                if sourcePID != pid { outputs = [] }
+                // Preserve the first frame during a transient failure. Cached
+                // controls stay read-only until a live snapshot is confirmed.
+                loading = false
+                if sourcePID != pid { sourcePID = nil }
                 if !volumeChanged {
                     issue = (error as? AirPlay.Failure)?.message ?? tr("Couldn’t refresh AirPlay.", "无法刷新 AirPlay 设备。")
                 }
@@ -187,8 +230,23 @@ struct KnobPanel: View {
         }
     }
 
+    private func accept(_ rows: [MusicOutput], pid: pid_t) {
+        emptySince = nil
+        loading = false
+        if sourcePID != pid || rowIDs.isEmpty {
+            rowIDs = outputCache.rowIDs(rows)
+        } else if outputs.map(\.id) != rows.map(\.id) {
+            // Keep the pointer over the same row until this menu closes.
+            let live = Set(rows.map(\.id))
+            let known = Set(rowIDs)
+            rowIDs = rowIDs.filter(live.contains) + rows.map(\.id).filter { !known.contains($0) }
+        }
+        if sourcePID != pid { sourcePID = pid }
+        if outputs != rows { outputs = rows; matched = false }
+    }
+
     private var trackHeader: some View {
-        let song = music.playing ? playback.song : nil
+        let song = playback.song
         let heading = song?.lines.first ?? (music.playing ? tr("Now Playing", "正在播放") : "Apple Music")
         let detail = song.map { $0.lines.dropFirst().joined(separator: " · ") }
             ?? (music.playing ? "" : music.volume != nil ? tr("Not playing", "未播放") :
@@ -209,7 +267,9 @@ struct KnobPanel: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(heading).font(.system(size: 15, weight: .semibold))
-                if !detail.isEmpty {
+                if let playbackIssue {
+                    Text(playbackIssue).font(.callout).foregroundStyle(.orange)
+                } else if !detail.isEmpty {
                     Text(detail).font(.callout).foregroundStyle(.primary.opacity(0.74))
                 }
             }
@@ -229,6 +289,16 @@ struct KnobPanel: View {
             trackHeader
             if let level = music.volume {
                 HStack(spacing: 16) {
+                    icon(playback.favorite == true ? "star.fill" : "star",
+                         playback.favorite == true ? tr("Remove from Favorites", "取消收藏") : tr("Add to Favorites", "收藏当前歌曲"),
+                         size: 15, side: 32) {
+                        guard let song = playback.song, let favorite = playback.favorite else { return }
+                        playbackIssue = playback.apply(.favorite(song.identifier, !favorite))
+                            ? nil : tr("Couldn’t update Favorites.", "未能更新收藏。")
+                    }
+                    .foregroundStyle(playback.favorite == true ? Color.accentColor : .secondary)
+                    .disabled(playback.favorite == nil)
+                    .padding(.trailing, 16)
                     icon("backward.fill", tr("Previous track", "上一首"), size: 17, side: 36) {
                         model.perform(.previous)
                     }
@@ -239,6 +309,16 @@ struct KnobPanel: View {
                     icon("forward.fill", tr("Next track", "下一首"), size: 17, side: 36) {
                         model.perform(.next)
                     }
+                    icon("shuffle", playback.shuffle == true ? tr("Turn Shuffle Off", "关闭随机播放") : tr("Turn Shuffle On", "开启随机播放"),
+                         size: 15, side: 32) {
+                        guard let shuffle = playback.shuffle else { return }
+                        playbackIssue = playback.apply(.shuffle(!shuffle))
+                            ? nil : tr("Couldn’t update Shuffle.", "未能切换随机播放。")
+                    }
+                    .foregroundStyle(playback.shuffle == true ? Color.accentColor : .secondary)
+                    .background(playback.shuffle == true ? Color.accentColor.opacity(0.14) : .clear, in: Circle())
+                    .disabled(playback.shuffle == nil)
+                    .padding(.leading, 16)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityElement(children: .contain)
@@ -258,14 +338,20 @@ struct KnobPanel: View {
     }
 
     private var destinations: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let notice = model.feedback?.notice ?? issue
+        let refresh = tr("Refresh outputs", "刷新输出设备")
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: "airplayaudio").accessibilityHidden(true)
                 Text("AirPlay").font(.headline)
                 Spacer()
                 Button(action: matchVolumes) {
-                    Text(matching != nil ? tr("Matching…", "同步中…") : matched ? tr("Matched", "已同步") : tr("Match volumes", "音量同步"))
-                        .frame(minWidth: 48)
+                    Text(tr("Match volumes", "音量同步")).frame(minWidth: 48)
+                        .opacity(matching != nil || matched ? 0 : 1)
+                        .overlay {
+                            if matching != nil { ProgressView().controlSize(.mini) }
+                            else if matched { Image(systemName: "checkmark") }
+                        }
                 }
                 .controlSize(.small)
                 .disabled(matching != nil || !canMatch)
@@ -279,48 +365,80 @@ struct KnobPanel: View {
                     do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
                     matched = false
                 }
-                icon("arrow.clockwise", tr("Refresh outputs", "刷新输出设备"), size: 12) { issue = nil; requestOutputs() }
-                    .disabled(matching != nil)
+                icon(notice == nil ? "arrow.clockwise" : "exclamationmark.circle",
+                     notice.map { $0 + " · " + refresh } ?? refresh, size: 13) {
+                    issue = nil
+                    requestOutputs()
+                }
+                .foregroundStyle(notice == nil ? Color.primary : .orange)
+                .disabled(matching != nil || edits.busy)
             }
-            if let issue = model.feedback?.notice ?? issue {
-                Text(issue).foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
-            }
-            if outputs.isEmpty && issue == nil {
-                Text(loading ? tr("Checking for outputs…", "正在读取输出设备…") : tr("No outputs found. Check AirPlay in Music, then refresh.", "暂无可用输出。请检查「音乐」中的隔空播放，再点刷新。"))
-                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 6)
-            } else if !outputs.isEmpty {
-                let maxHeight = max(96, min(340, (anchor.window?.screen?.visibleFrame.height ?? NSScreen.main?.visibleFrame.height ?? 720) - 366))
-                ViewThatFits(in: .vertical) {
-                    rows.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { rows }.frame(height: maxHeight)
-                }.frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
-                    .disabled(matching != nil)
+            OutputReveal {
+                outputList
             }
         }
     }
 
+    @ViewBuilder private var outputList: some View {
+        if outputs.isEmpty {
+            Group {
+                if loading {
+                    ProgressView().controlSize(.small)
+                        .opacity(showLoading ? 1 : 0)
+                        .task {
+                            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                            showLoading = true
+                        }
+                        .onDisappear { showLoading = false }
+                } else {
+                    Text(issue == nil ? tr("No outputs", "暂无输出设备") : tr("AirPlay unavailable", "AirPlay 暂不可用"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity).frame(height: 38)
+        } else {
+            let maxHeight = max(96, min(340, (anchor.window?.screen?.visibleFrame.height ?? NSScreen.main?.visibleFrame.height ?? 720) - 366))
+            ViewThatFits(in: .vertical) {
+                rows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { rows }.frame(height: maxHeight)
+            }
+            .frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+            .disabled(matching != nil)
+            .allowsHitTesting(sourcePID != nil)
+        }
+    }
+
     private var rows: some View {
-        VStack(spacing: 2) {
-            ForEach(outputs) { output in
+        let byID = Dictionary(uniqueKeysWithValues: outputs.map { ($0.id, $0) })
+        return VStack(spacing: 2) {
+            ForEach(rowIDs.compactMap { byID[$0] }) { output in
                 outputRow(output)
             }
         }
     }
 
     private func outputRow(_ output: MusicOutput) -> some View {
-        let enabled = output.canToggle(in: outputs)
+        let pending = edits.pending.last { $0.output.id == output.id }?.change
+        let connecting = pending == .select(true)
+        let switching = connecting || pending == .select(false)
+        let adding = edits.pending.contains { $0.change == .select(true) }
+        let enabled = output.canToggle(in: outputs) || (output.selected && adding)
         let slot = model.speakerKeysActive ? outputs.slot(of: output) : nil
         let targeted = slot.map { model.feedback?.target == .output($0) && model.feedback?.notice == nil } ?? false
         let alignment = dragAlignment?.level ?? model.feedback?.alignedLevel
         let aligned = model.snapping && output.canMatchVolume && alignment == output.volume
         let hint = slot.map { tr("Hold ⌥\($0) and turn to adjust", "按住 ⌥\($0) 旋转调节") }
-        return VStack(spacing: 0) {
+        let progress = connecting ? tr("Connecting", "正在连接") : tr("Disconnecting", "正在断开")
+        let status = output.selected ? (output.active ? tr("Selected and playing", "已选中，正在输出") : tr("Selected", "已选中")) : tr("Not selected", "未选中")
+        let sliderWidth: CGFloat = 126
+        return ZStack(alignment: .trailing) {
             Button {
+                guard pending == nil else { return }
                 guard enabled else {
                     issue = tr("Select another available output first.", "请先选中另一台可用设备。")
                     return
                 }
-                update(.select(output.id, !output.selected))
+                update(output, .select(!output.selected))
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: output.symbol).font(.system(size: 15))
@@ -334,33 +452,45 @@ struct KnobPanel: View {
                             .fixedSize()
                             .accessibilityLabel(tr("Option \(slot)", "Option 加 \(slot)"))
                     }
-                    Spacer(minLength: 2)
-                    if !output.available {
+                    Spacer(minLength: 0)
+                    if output.canMatchVolume {
+                        Color.clear.frame(width: sliderWidth - 8, height: 1)
+                    } else if !output.available {
                         Text(tr("Unavailable", "不可用")).font(.caption).foregroundStyle(.secondary).fixedSize()
-                    } else if output.selected && output.volume == nil {
+                    } else if output.selected {
                         Text(tr("Fixed volume", "音量不可调")).font(.caption).foregroundStyle(.secondary).fixedSize()
                     }
-                    Image(systemName: output.selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(output.selected ? Color.accentColor : Color.secondary.opacity(0.65))
-                        .accessibilityHidden(true)
+                    Group {
+                        if switching {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: output.selected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 16)).foregroundStyle(output.selected ? Color.accentColor : Color.secondary.opacity(0.65))
+                        }
+                    }
+                    .frame(width: 20, height: 20).accessibilityHidden(true)
                 }
-                .frame(minHeight: 31).contentShape(Rectangle())
+                .frame(height: 38).contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(!output.available && !output.selected)
-            .accessibilityValue(output.selected ? (output.active ? tr("Selected and playing", "已选中，正在输出") : tr("Selected", "已选中")) : tr("Not selected", "未选中"))
+            .accessibilityValue(switching ? progress : status)
             .help(!enabled && output.selected ? tr("Select another available output first", "请先选择另一台可用输出") :
-                    [output.name, hint].compactMap { $0 }.joined(separator: " · "))
-            if output.selected, output.available, let level = output.volume {
-                LevelSlider(title: output.name + tr(" volume", " 音量"), level: level,
+                    [output.name, switching ? progress : hint].compactMap { $0 }.joined(separator: " · "))
+            if output.canMatchVolume, let level = output.volume {
+                let shown: Int = if case let .volume(value) = pending { value } else { level }
+                LevelSlider(title: output.name + tr(" volume", " 音量"), level: shown, valueWidth: 34,
                             stops: model.snapping ? SpeakerSnap.levels(for: output.id, in: outputs) : [],
                             aligned: aligned, alignmentChanged: { mark in
                     if let mark { dragAlignment = (output.id, mark) }
                     else if dragAlignment?.id == output.id { dragAlignment = nil }
                 }) { newLevel in
-                    update(.volume(output.id, newLevel))
+                    update(output, .volume(newLevel))
                 }
                 .controlSize(.small).font(.caption)
-                .padding(.leading, 30).padding(.bottom, 6)
+                .frame(width: sliderWidth, height: 38)
+                .contentShape(Rectangle())
+                .disabled(switching)
+                .padding(.trailing, 28)
             }
         }
         .padding(.horizontal, 4)
@@ -431,7 +561,7 @@ struct KnobPanel: View {
         matched = false
     }
 
-    private var canMatch: Bool { AirPlay.adjustableIDs(outputs).count >= 2 }
+    private var canMatch: Bool { !edits.busy && sourcePID != nil && AirPlay.adjustableIDs(outputs).count >= 2 }
 
     private func matchVolumes() {
         let selected = outputs.filter(\.selected)
@@ -458,7 +588,8 @@ struct KnobPanel: View {
             }
             switch result {
             case let .success((level, fresh)):
-                outputs = fresh
+                outputCache.remember(fresh, pid: pid)
+                accept(fresh, pid: pid)
                 matched = AirPlay.matched(selected.filter(\.canMatchVolume), with: fresh, level: level)
                 if !matched { issue = tr("Some outputs could not be matched. Actual levels are shown.", "部分设备未能同步，已显示实际音量。") }
             case .failure(let error):
@@ -469,35 +600,18 @@ struct KnobPanel: View {
         }
     }
 
-    private func update(_ request: AirPlay) {
-        guard matching == nil, music.volume != nil else { return }
-        matched = false
-        let pid = MusicCommand.runningMusic?.processIdentifier
-        guard pid != nil && sourcePID == pid else {
+    private func update(_ output: MusicOutput, _ change: OutputEdit.Change) {
+        guard matching == nil, music.volume != nil, let sourcePID else { return }
+        guard MusicCommand.runningMusic?.processIdentifier == sourcePID else {
             issue = tr("Music restarted. Refresh the outputs.", "「音乐」已重新打开，请刷新。")
-            outputs = []
+            requestOutputs()
             return
         }
-        // A snapshot started before the edit must not overwrite its result.
+        matched = false
+        issue = nil
         model.volumeSession.cancel()
         outputSync.cancel()
-        do {
-            let refreshed = try request.execute()
-            sourcePID = pid
-            if refreshed != outputs { outputs = refreshed }
-            switch request {
-            case .list: issue = nil
-            case let .select(id, on):
-                issue = refreshed.first(where: { $0.id == id })?.selected == on
-                    ? nil : tr("Music did not confirm the change. Refresh or check AirPlay.", "「音乐」还未确认切换，请刷新或检查隔空播放。")
-            case let .volume(id, value):
-                issue = refreshed.first(where: { $0.id == id })?.volume == value
-                    ? nil : tr("The device adjusted the volume. Its actual level is shown.", "音量由设备决定，已显示「音乐」返回的值。")
-            }
-            model.read()
-        } catch {
-            issue = error.localizedDescription
-        }
+        edits.enqueue(OutputEdit(pid: sourcePID, output: output, change: change))
     }
 }
 

@@ -6,6 +6,8 @@ import Foundation
         ShortcutChecks.run()
         PreferenceChecks.run()
         try AirPlayChecks.run()
+        RecentOutputGroupChecks.run()
+        try await OutputEditChecks.run()
         try KnobGestureChecks.run()
         try await VolumeChecks.run()
         let all = Turn.allCases
@@ -98,14 +100,24 @@ import Foundation
                                  active: false, available: false, volume: nil)
         precondition(a.canToggle(in: [a,b]) && b.canToggle(in: [a,b]))
         precondition(!a.canToggle(in: [a]) && !a.canToggle(in: [a,absent]))
-        precondition(AirPlay.list.instruction.isEmpty)
-        precondition(AirPlay.select(1,false).instruction.contains("error number -2701"))
-        precondition(AirPlay.volume(2,120).instruction.contains("volume of targetOutput to 100"))
         let off = MusicOutput(id: 4, name: "Room", kind: "kAPH", selected: false,
                               active: false, available: true, volume: 10)
         let fixed = MusicOutput(id: 5, name: "TV", kind: "kAPT", selected: true,
                                 active: true, available: true, volume: nil)
         let devices = [a, b, absent, off, fixed]
+        let cache = PanelOutputCache()
+        let start = ContinuousClock.now
+        precondition(cache.recent(pid: 1).isEmpty)
+        cache.remember(devices, pid: 1, now: start)
+        precondition(cache.recent(pid: 1, now: start.advanced(by: .seconds(119))) == devices)
+        precondition(cache.recent(pid: 1, now: start.advanced(by: .seconds(120))).isEmpty)
+        cache.remember(devices, pid: 1)
+        precondition(cache.recent(pid: 2).isEmpty && cache.recent(pid: 1).isEmpty)
+        cache.remember(devices, pid: 2)
+        precondition(cache.recent(pid: nil).isEmpty)
+        cache.remember([a], pid: 2)
+        cache.remember([], pid: 2)
+        precondition(cache.recent(pid: 2).isEmpty)
         precondition(devices.filter(\.canMatchVolume) == [a, b])
         for target in [0, 30, 44, 100] {
             var writes: [Int: Int] = [:]
@@ -165,7 +177,6 @@ import Foundation
         }
         print("OK: 80 repeated sync attempts, stable group ceiling and no gain creep")
         let commandsToCheck: [MusicCommand] = [.read, .change(-3), .change(3), .setVolume(48), .mute, .playPause, .previous, .next]
-        let outputs: [AirPlay] = [.list, .select(1, true), .select(2, false), .volume(2, 42)]
         let full = Song(title: "曲目", artist: "歌手", album: "专辑", identifier: "")
         let noArtist = Song(title: "曲目", artist: "", album: "专辑", identifier: "")
         precondition(full.lines == ["曲目", "歌手", "专辑"])
@@ -174,9 +185,22 @@ import Foundation
         precondition(NowPlaying.thumbnail(Data()) == nil)
         precondition(NowPlaying.thumbnail(Data([1, 2, 3])) == nil)
         precondition(!NowPlaying.script(withArtwork: false).contains("artwork 1"))
+        precondition(NowPlaying.flag(nil) == nil && NowPlaying.flag(.null()) == nil)
+        precondition(NowPlaying.flag(.init(string: "false")) == nil)
+        for badID in ["", "0", "0000000000000000", "ABC\n", "1\" & \"A", "0123456789ABCDEF0"] {
+            precondition(NowPlaying.Action.favorite(badID, true).script == nil)
+        }
+        var controls = [String]()
+        for value in [true, false] {
+            precondition(NowPlaying.flag(.init(boolean: value)) == value)
+            let favorite = NowPlaying.Action.favorite("0123456789ABCDEF", value).script!
+            precondition(favorite.contains("if (get persistent ID of t) is not \"0123456789ABCDEF\" then return missing value"))
+            controls += [favorite, NowPlaying.Action.shuffle(value).script!]
+        }
         let scripts = commandsToCheck.flatMap { [$0.script, $0.script(includeTrack: true)] }
-            + outputs.map(\.script) + [NowPlaying.script(withArtwork: false), NowPlaying.script(withArtwork: true)]
+            + [NowPlaying.script(withArtwork: false), NowPlaying.script(withArtwork: true)]
             + [MusicCommand.change(-3).turnScript, MusicCommand.change(3).turnScript]
+            + controls
         precondition(!MusicCommand.change(3).turnScript.contains("current track"))
         for source in scripts {
             // No script may route a command to the frontmost player or System Events.
@@ -190,7 +214,7 @@ import Foundation
                 exit(1)
             }
         }
-        print("OK: output selection safeguards and \(scripts.count) Music/AirPlay scripts compiled without executing them")
+        print("OK: output selection safeguards and \(scripts.count) Music scripts compiled without executing them")
         let sync = AirPlaySync { _ in [a, b] }
         var delivered = [Int]()
         for index in 0..<50 {

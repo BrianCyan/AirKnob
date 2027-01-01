@@ -37,6 +37,7 @@ import SwiftUI
     }
     @Published private(set) var feedback: VolumeFeedback?
     let volumeSession = VolumeSession()
+    let outputEdits = OutputEdits(history: RecentOutputGroup())
     var showPanel: (() -> Void)?
     private var gestures = KnobGestures()
     private var pressTask: Task<Void, Never>?
@@ -229,7 +230,7 @@ import SwiftUI
     }
 
     func refresh() {
-        guard !checkingAccess else { return }
+        guard !checkingAccess, !outputEdits.busy else { return }
         guard let pid = MusicCommand.runningMusic?.processIdentifier else {
             if musicAccess != .notRunning { musicAccess = .notRunning }
             if reading.volume != nil || reading.message != musicAccess.hint {
@@ -245,7 +246,7 @@ import SwiftUI
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.checkingAccess = false
-                guard MusicCommand.runningMusic?.processIdentifier == pid else { return }
+                guard !self.outputEdits.busy, MusicCommand.runningMusic?.processIdentifier == pid else { return }
                 if self.musicAccess != access { self.musicAccess = access }
                 if access == .allowed { self.read() }
                 else {

@@ -31,69 +31,10 @@ struct MusicOutput: Identifiable, Equatable {
     }
 }
 
-// Only access the Music app's output list. A device name is never used as script source.
 enum AirPlay {
-    case list, select(Int, Bool), volume(Int, Int)
-
-    var instruction: String {
-        switch self {
-        case .list: return ""
-        case let .select(id, enabled):
-            let check = enabled
-                ? "if not (available of targetOutput) then error number -1728"
-                : """
-                  set others to (get every AirPlay device whose selected is true and available is true and id is not \(id))
-                  if (count of others) is 0 then error number -2701
-                  """
-            return """
-            set targetOutput to (get AirPlay device id \(id))
-            \(check)
-            set selected of targetOutput to \(enabled)
-            """
-        case let .volume(id, level):
-            return """
-            set targetOutput to (get AirPlay device id \(id))
-            if not (selected of targetOutput and available of targetOutput) then error number -1728
-            set sound volume of targetOutput to \(min(100, max(0, level)))
-            """
-        }
-    }
-
-    var script: String {
-        """
-        with timeout of 3 seconds
-            tell application id "com.apple.Music"
-                \(instruction)
-                return (get properties of every AirPlay device)
-            end tell
-        end timeout
-        """
-    }
-
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
-    }
-
-    private static let reader = NSAppleScript(source: AirPlay.list.script)
-
-    func execute() throws -> [MusicOutput] {
-        guard MusicCommand.runningMusic != nil else { throw Failure(message: tr("Open Music first.", "请先打开「音乐」")) }
-        let action: NSAppleScript?
-        if case .list = self { action = Self.reader }
-        else { action = NSAppleScript(source: script) }
-        var error: NSDictionary?
-        let result = action?.executeAndReturnError(&error)
-        guard let result, error == nil, result.descriptorType == typeAEList else {
-            switch (error?[NSAppleScript.errorNumber] as? NSNumber)?.intValue {
-            case -2701: throw Failure(message: tr("Select another available output first.", "请先选中另一台可用设备。"))
-            case -1743: throw Failure(message: tr("Allow AirKnob to control Music in Privacy & Security → Automation.", "请在「自动化」中允许 AirKnob 控制「音乐」。"))
-            case -1728: throw Failure(message: tr("The output changed. Refresh and try again.", "设备已变化，请刷新后重试。"))
-            case -1712: throw Failure(message: tr("Music timed out. Refresh and try again.", "「音乐」响应超时，请刷新。"))
-            default: throw Failure(message: tr("Check the output connection in the AirPlay menu in Music.", "无法更新输出，请在「音乐」的隔空播放菜单中检查连接。"))
-            }
-        }
-        return try Self.decode(result)
     }
 
     private typealias AE = NSAppleEventDescriptor
@@ -112,12 +53,12 @@ enum AirPlay {
     }
 
     // Address only the existing Music process. Never launch Music or prompt from a worker.
-    private static func send(_ pid: pid_t, property: AE, value: Int32? = nil) throws -> AE {
+    private static func send(_ pid: pid_t, property: AE, value: AE? = nil) throws -> AE {
         let request = AE(eventClass: kAECoreSuite, eventID: value == nil ? kAEGetData : kAESetData,
                          targetDescriptor: AE(processIdentifier: pid),
                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         request.setParam(property, forKeyword: keyDirectObject)
-        if let value { request.setParam(AE(int32: value), forKeyword: keyAEData) }
+        if let value { request.setParam(value, forKeyword: keyAEData) }
         let reply = try request.sendEvent(options: [.waitForReply, .neverInteract], timeout: 1.5)
         if let error = reply.paramDescriptor(forKeyword: keyErrorNumber), error.int32Value != 0 {
             throw Failure(message: tr("Music could not complete the change. Refresh and try again.", "「音乐」未能完成操作，请刷新后重试。"))
@@ -140,8 +81,8 @@ enum AirPlay {
         return AE(descriptorType: typeUInt32, bytes: &unsigned, length: MemoryLayout<UInt32>.size)
     }
 
-    private static func volumeProperty(deviceID: Int?) throws -> AE {
-        let failure = Failure(message: tr("Music volume control is unavailable.", "无法识别「音乐」的音量控制。"))
+    private static func property(_ key: String, deviceID: Int?) throws -> AE {
+        let failure = Failure(message: tr("Music output control is unavailable.", "无法控制「音乐」输出。"))
         let parent: AE
         if let deviceID {
             guard let key = deviceKey(deviceID),
@@ -152,12 +93,12 @@ enum AirPlay {
             parent = .null()
         }
         guard let property = object(OSType(typeProperty), form: formPropertyID,
-                                    key: AE(typeCode: code("pVol")), in: parent) else { throw failure }
+                                    key: AE(typeCode: code(key)), in: parent) else { throw failure }
         return property
     }
 
     static func readLevel(pid: pid_t, deviceID: Int? = nil) throws -> Int {
-        let reply = try send(pid, property: volumeProperty(deviceID: deviceID))
+        let reply = try send(pid, property: property("pVol", deviceID: deviceID))
         guard let level = reply.paramDescriptor(forKeyword: keyDirectObject),
               level.descriptorType == typeSInt32, (0...100).contains(level.int32Value)
             else { throw Failure(message: tr("Could not read Music volume. Refresh and try again.", "无法读取「音乐」音量，请刷新后重试。")) }
@@ -166,7 +107,11 @@ enum AirPlay {
 
     static func setDeviceLevel(pid: pid_t, id: Int, level: Int) throws {
         guard (0...100).contains(level) else { throw Failure(message: tr("Volume is out of range.", "音量超出范围。")) }
-        _ = try send(pid, property: volumeProperty(deviceID: id), value: Int32(level))
+        _ = try send(pid, property: property("pVol", deviceID: id), value: AE(int32: Int32(level)))
+    }
+
+    static func setSelected(pid: pid_t, id: Int, enabled: Bool) throws {
+        _ = try send(pid, property: property("selc", deviceID: id), value: AE(boolean: enabled))
     }
 
     // Music may report 32% for a group whose loudest device reports 31%.
