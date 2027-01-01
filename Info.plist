@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>local.antimusic.MusicKnob</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+    <key>CFBundleName</key><string>AirKnob</string>
+    <key>CFBundleDisplayName</key><string>AirKnob</string>
+    <key>CFBundleExecutable</key><string>AirKnob</string>
+    <key>CFBundleIconFile</key><string>AirKnob.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>15</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Bo Shui</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>SUFeedURL</key><string>https://github.com/BrianCyan/AirKnob/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>lOs3F3DZpY0pa+va4gztG4WtKiQnzcG/OXwV2DmKP9M=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>86400</integer>
+    <key>SUAutomaticallyUpdate</key><false/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUSendProfileInfo</key><false/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+    <key>SUAllowsPackageUpdates</key><false/>
+    <key>NSAppleEventsUsageDescription</key><string>AirKnob uses Music to control playback and volume, show the current track, and manage AirPlay speakers.</string>
+</dict></plist>
